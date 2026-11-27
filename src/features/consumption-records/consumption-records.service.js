@@ -55,8 +55,8 @@ const isValidIsoDatetime = (value) => {
   return true;
 };
 
-const resolveOccurredAt = (occurredAt) => {
-  if (!occurredAt) return new Date();
+const resolveOccurredAt = (occurredAt, now) => {
+  if (!occurredAt) return now;
   if (typeof occurredAt !== 'string' || !isValidIsoDatetime(occurredAt)) {
     throw new HttpError(400, 'occurredAt은 유효한 ISO 8601 날짜/시간 문자열이어야 합니다.', {
       errorCode: ERROR_CODES.CONSUMPTION_RECORD4001,
@@ -132,7 +132,7 @@ export const createConsumptionRecord = async ({ userId, data, now = new Date() }
     });
   }
 
-  const occurred = resolveOccurredAt(occurredAt);
+  const occurred = resolveOccurredAt(occurredAt, now);
   assertOccurredAtIsAllowed(occurred, now);
 
   const answersData = Array.isArray(interventionAnswers)

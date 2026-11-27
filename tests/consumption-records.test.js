@@ -13,7 +13,7 @@ process.env.CORS_ORIGIN = 'http://localhost:5173';
 const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/prisma/client.js');
 const { CATEGORY_CODES, CATEGORY_MAP } = await import('../src/config/categories.js');
-const { getConsumptionRatio } =
+const { createConsumptionRecord, getConsumptionRatio } =
   await import('../src/features/consumption-records/consumption-records.service.js');
 const { serializeConsumptionRecord } =
   await import('../src/features/consumption-records/consumption-records.controller.js');
@@ -234,6 +234,19 @@ test('POST /api/v1/consumption-records stores null work hours without an hourly 
 
   assert.equal(response.status, 201);
   assert.equal(response.body.data.workHoursNeeded, null);
+});
+
+test('createConsumptionRecord uses the supplied now when occurredAt is omitted', async () => {
+  const user = await createTestUser();
+  const now = new RealDate('2026-07-10T04:00:00.000Z');
+
+  const record = await createConsumptionRecord({
+    userId: user.id,
+    data: { type: 'CONSUMED', productName: '발생 시각 기본값', price: 3000 },
+    now,
+  });
+
+  assert.equal(record.occurredAt.getTime(), now.getTime());
 });
 
 test('POST /api/v1/consumption-records rejects empty occurredAt', async () => {
@@ -511,6 +524,7 @@ test('GET /api-docs.json documents consumption record date policies', async () =
 
   assert.match(post.requestBody.description, /최근 7일/);
   assert.match(put.description, /현재 달/);
+  assert.match(put.description, /변경 대상 날짜도 KST 기준 현재 달/);
   assert.equal(examples.futureOccurredAt.value.code, 'CONSUMPTION_RECORD4004');
   assert.equal(examples.occurredAtTooOld.value.code, 'CONSUMPTION_RECORD4005');
   assert.equal(examples.previousMonthRecord.value.code, 'CONSUMPTION_RECORD4006');

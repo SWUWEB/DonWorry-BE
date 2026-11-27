@@ -3009,7 +3009,7 @@ export const openApiDocument = {
       put: {
         ...securedJsonOperation('ConsumptionRecords', '소비 기록 수정', updateConsumptionRecordDto),
         description:
-          'KST 기준 현재 달에 발생한 소비 기록만 수정할 수 있습니다. occurredAt을 변경하는 경우 현재 시각 이후일 수 없으며, KST 기준 오늘을 포함한 최근 7일 이내여야 합니다.',
+          'KST 기준 현재 달에 발생한 소비 기록만 수정할 수 있습니다. occurredAt을 변경하는 경우 변경 대상 날짜도 KST 기준 현재 달이어야 하며, 현재 시각 이후일 수 없고 KST 기준 오늘을 포함한 최근 7일 이내여야 합니다.',
         responses: {
           200: {
             description: 'Consumption record updated',
