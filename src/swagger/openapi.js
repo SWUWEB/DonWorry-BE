@@ -1379,6 +1379,30 @@ export const openApiDocument = {
                   },
                 },
               },
+              futureOccurredAt: {
+                summary: '미래 소비 발생 시각',
+                value: {
+                  success: false,
+                  code: 'CONSUMPTION_RECORD4004',
+                  message: '소비 발생 시각은 현재 시각 이후일 수 없습니다.',
+                },
+              },
+              occurredAtTooOld: {
+                summary: '허용 기간을 지난 소비 발생 일자',
+                value: {
+                  success: false,
+                  code: 'CONSUMPTION_RECORD4005',
+                  message: '소비 발생 일자는 KST 기준 오늘을 포함한 최근 7일 이내여야 합니다.',
+                },
+              },
+              previousMonthRecord: {
+                summary: '이전 달 소비 기록 수정',
+                value: {
+                  success: false,
+                  code: 'CONSUMPTION_RECORD4006',
+                  message: 'KST 기준 이전 달의 소비 기록은 수정할 수 없습니다.',
+                },
+              },
             },
           },
         },
@@ -2898,7 +2922,8 @@ export const openApiDocument = {
         ),
         requestBody: {
           required: true,
-          description: 'occurredAt을 생략하면 서버의 현재 시각을 소비 발생 시각으로 저장합니다.',
+          description:
+            'occurredAt을 생략하면 서버의 현재 시각을 소비 발생 시각으로 저장합니다. 발생 시각은 현재 시각 이후일 수 없으며, KST 기준 오늘을 포함한 최근 7일 이내여야 합니다.',
           content: {
             'application/json': {
               schema: zodToOpenApiSchema(createConsumptionRecordDto.shape.body),
@@ -2983,6 +3008,8 @@ export const openApiDocument = {
       },
       put: {
         ...securedJsonOperation('ConsumptionRecords', '소비 기록 수정', updateConsumptionRecordDto),
+        description:
+          'KST 기준 현재 달에 발생한 소비 기록만 수정할 수 있습니다. occurredAt을 변경하는 경우 변경 대상 날짜도 KST 기준 현재 달이어야 하며, 현재 시각 이후일 수 없고 KST 기준 오늘을 포함한 최근 7일 이내여야 합니다.',
         responses: {
           200: {
             description: 'Consumption record updated',
@@ -3139,10 +3166,16 @@ export const openApiDocument = {
                     message: { type: 'string', example: 'url 파싱에 성공했습니다.' },
                     data: {
                       type: 'object',
-                      required: ['productName', 'price', 'occurredAt'],
+                      required: ['productName', 'price', 'productImageUrl', 'occurredAt'],
                       properties: {
                         productName: { type: 'string', example: '투썸플레이스 신봉점' },
                         price: { type: 'number', example: 6100 },
+                        productImageUrl: {
+                          type: 'string',
+                          nullable: true,
+                          example: 'https://image.example.com/products/123.jpg',
+                          description: '상품 대표 이미지 URL. 추출 실패 시 null(기본 이미지 표시)',
+                        },
                         occurredAt: {
                           type: 'string',
                           format: 'date-time',
