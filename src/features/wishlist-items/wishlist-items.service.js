@@ -166,9 +166,11 @@ export const updateWishlistItem = async (userId, validatedParams, updateData) =>
 
   let newWaitUntil = null;
   if (updateData?.waitType) {
-    newWaitUntil = calculateWaitUntil(updateData.waitType);
-    dataToUpdate.waitUntil = newWaitUntil;
     dataToUpdate.waitType = WAIT_TYPE_MAP[updateData.waitType];
+    if (dataToUpdate.waitType !== existing.waitType) {
+      newWaitUntil = calculateWaitUntil(updateData.waitType);
+      dataToUpdate.waitUntil = newWaitUntil;
+    }
   }
 
   if (Object.keys(dataToUpdate).length === 0) {

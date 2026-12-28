@@ -68,6 +68,26 @@ const categoryCodeSchema = z
     message: 'Invalid category code',
   });
 
+export const interventionAnswersSchema = z
+  .array(z.object({ questionId: z.coerce.bigint().positive(), answerValue: z.boolean() }))
+  .optional()
+  .superRefine((answers, ctx) => {
+    if (!answers) return;
+    const seen = new Set();
+    answers.forEach((answer, index) => {
+      const key = answer.questionId.toString();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Duplicate questionId in interventionAnswers is not allowed.',
+          path: [index, 'questionId'],
+        });
+      } else {
+        seen.add(key);
+      }
+    });
+  });
+
 const createConsumptionRecordBodySchema = z.object({
   type: z.enum(['CONSUMED', 'SKIPPED']),
   productName: z.string().min(1).max(255),
@@ -86,25 +106,7 @@ const createConsumptionRecordBodySchema = z.object({
   riskScore: z.number().int().min(0).max(5).optional(),
   categoryCode: categoryCodeSchema.optional(),
   category_code: categoryCodeSchema.optional().describe('Deprecated alias for categoryCode'),
-  interventionAnswers: z
-    .array(z.object({ questionId: z.coerce.bigint().positive(), answerValue: z.boolean() }))
-    .optional()
-    .superRefine((answers, ctx) => {
-      if (!answers) return;
-      const seen = new Set();
-      answers.forEach((answer, index) => {
-        const key = answer.questionId.toString();
-        if (seen.has(key)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: 'Duplicate questionId in interventionAnswers is not allowed.',
-            path: [index, 'questionId'],
-          });
-        } else {
-          seen.add(key);
-        }
-      });
-    }),
+  interventionAnswers: interventionAnswersSchema,
 });
 
 export const createConsumptionRecordDto = z.object({

@@ -3929,6 +3929,8 @@ export const openApiDocument = {
           '재판단 기록 추가 (BUY 또는 SKIP 선택 시 소비 기록[CONSUMED/SKIPPED]이 백엔드에서 자동 생성됩니다)',
           createWishlistDecisionDto,
         ),
+        description:
+          '최종 BUY 또는 SKIP에 riskScore와 interventionAnswers를 선택적으로 포함할 수 있습니다. DELAY에는 포함할 수 없습니다. 유효한 활성 질문의 답변만 저장하며, 결정과 소비 기록 및 답변은 함께 처리됩니다.',
         responses: {
           201: {
             description: '재판단 기록 추가 성공',
@@ -4026,7 +4028,7 @@ export const openApiDocument = {
             },
           },
           404: {
-            description: '존재하지 않는 항목',
+            description: '존재하지 않는 항목 또는 활성 상태가 아닌 개입 질문',
             content: {
               'application/json': {
                 schema: {

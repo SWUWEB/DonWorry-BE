@@ -249,7 +249,7 @@ const assertRecordOwner = (record, userId) => {
   if (!record || record.userId !== BigInt(userId)) throwNotFound();
 };
 
-const normalizeInterventionAnswers = (interventionAnswers) => {
+export const normalizeInterventionAnswers = (interventionAnswers) => {
   if (!Array.isArray(interventionAnswers)) return undefined;
 
   const answersData = interventionAnswers.map((answer) => ({
@@ -271,7 +271,7 @@ const normalizeInterventionAnswers = (interventionAnswers) => {
   return answersData;
 };
 
-const assertActiveQuestionsExist = async (tx, answersData) => {
+export const assertActiveQuestionsExist = async (tx, answersData) => {
   if (!answersData || answersData.length === 0) return;
 
   const uniqueQuestionIds = [

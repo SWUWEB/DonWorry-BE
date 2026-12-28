@@ -145,6 +145,134 @@ test('POST /api/v1/temptations/:temptationId/decisions - WAITING 상태에서 BU
   assert.equal(remainingNotifications.length, 0);
 });
 
+for (const [decisionType, recordType] of [
+  ['BUY', 'CONSUMED'],
+  ['SKIP', 'SKIPPED'],
+]) {
+  test(`최종 ${decisionType} 결정은 위험도와 개입 답변을 한 건의 소비기록에 저장한다`, async () => {
+    const maxOrder = await prisma.interventionQuestion.aggregate({ _max: { sortOrder: true } });
+    const question = await prisma.interventionQuestion.create({
+      data: { questionText: '결정 테스트 질문', sortOrder: (maxOrder._max.sortOrder ?? 0) + 1 },
+    });
+    try {
+      await prisma.user.update({ where: { id: testUser.id }, data: { hourlyWage: 10000 } });
+      const item = await prisma.wishlistItem.create({
+        data: {
+          userId: testUser.id,
+          productName: '최종 결정 상품',
+          price: 50000,
+          categoryCode: 'FASHION',
+        },
+      });
+      const body = {
+        decisionType,
+        riskScore: 0,
+        interventionAnswers: [{ questionId: question.id.toString(), answerValue: false }],
+      };
+      const response = await request(app)
+        .post(`/api/v1/temptations/${item.id}/decisions`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send(body);
+      assert.equal(response.status, 201);
+      const records = await prisma.consumptionRecord.findMany({
+        where: { userId: testUser.id },
+        include: { interventionAnswers: true },
+      });
+      assert.equal(records.length, 1);
+      assert.equal(records[0].type, recordType);
+      assert.equal(records[0].riskScore, 0);
+      assert.equal(Number(records[0].workHoursNeeded), 5);
+      assert.equal(records[0].interventionAnswers.length, 1);
+      assert.equal(records[0].interventionAnswers[0].questionId, question.id);
+      assert.equal(records[0].interventionAnswers[0].answerValue, false);
+      const repeat = await request(app)
+        .post(`/api/v1/temptations/${item.id}/decisions`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send(body);
+      assert.equal(repeat.status, 409);
+      assert.equal(await prisma.consumptionRecord.count({ where: { userId: testUser.id } }), 1);
+    } finally {
+      await prisma.consumptionRecord.deleteMany({ where: { userId: testUser.id } });
+      await prisma.interventionQuestion.delete({ where: { id: question.id } });
+    }
+  });
+}
+
+test('같은 위시리스트의 동시 결정 요청은 소비기록을 한 건만 생성한다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: {
+      userId: testUser.id,
+      productName: '동시 결정 상품',
+      price: 10000,
+      categoryCode: 'FASHION',
+    },
+  });
+  const sendDecision = () =>
+    request(app)
+      .post(`/api/v1/temptations/${item.id}/decisions`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ decisionType: 'BUY' });
+
+  const responses = await Promise.all([sendDecision(), sendDecision()]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [201, 409]);
+  assert.equal(responses.find((response) => response.status === 409).body.code, 'WISH4091');
+  assert.equal(await prisma.wishlistDecision.count({ where: { wishlistItemId: item.id } }), 1);
+  assert.equal(
+    await prisma.consumptionRecord.count({
+      where: { userId: testUser.id, productName: '동시 결정 상품' },
+    }),
+    1,
+  );
+});
+
+test('존재하지 않는 질문에 대한 결정은 위시리스트 상태와 기록을 롤백한다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: { userId: testUser.id, productName: '롤백 상품', price: 10000, categoryCode: 'FASHION' },
+  });
+  const response = await request(app)
+    .post(`/api/v1/temptations/${item.id}/decisions`)
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({
+      decisionType: 'BUY',
+      riskScore: 2,
+      interventionAnswers: [{ questionId: '999999999', answerValue: true }],
+    });
+  assert.equal(response.status, 404);
+  assert.equal(response.body.code, 'CONSUMPTION_RECORD4042');
+  assert.equal(
+    (await prisma.wishlistItem.findUnique({ where: { id: item.id } })).status,
+    'WAITING',
+  );
+  assert.equal(await prisma.wishlistDecision.count({ where: { wishlistItemId: item.id } }), 0);
+  assert.equal(await prisma.consumptionRecord.count({ where: { userId: testUser.id } }), 0);
+});
+
+test('중복 질문 답변과 DELAY의 개입 결과는 거부한다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: { userId: testUser.id, productName: '검증 상품', price: 10000, categoryCode: 'FASHION' },
+  });
+  const duplicate = await request(app)
+    .post(`/api/v1/temptations/${item.id}/decisions`)
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({
+      decisionType: 'BUY',
+      interventionAnswers: [
+        { questionId: 1, answerValue: true },
+        { questionId: 1, answerValue: false },
+      ],
+    });
+  assert.equal(duplicate.status, 400);
+  const delay = await request(app)
+    .post(`/api/v1/temptations/${item.id}/decisions`)
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({ decisionType: 'DELAY', selectedWaitType: '1H', riskScore: 0 });
+  assert.equal(delay.status, 400);
+  assert.equal(
+    (await prisma.wishlistItem.findUnique({ where: { id: item.id } })).status,
+    'WAITING',
+  );
+});
+
 test('POST /api/v1/temptations/:temptationId/decisions - WAITING 상태에서 SKIP 시 status가 DECIDED로 변경되고 ConsumptionRecord(SKIPPED)가 추가된다', async () => {
   const item = await prisma.wishlistItem.create({
     data: {
