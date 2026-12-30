@@ -274,6 +274,87 @@ test('PATCH 위시리스트 - 대기 시간 설정을 변경하면 종료 시각
   assert.equal(updatedNotification.notifyAt.getTime(), updated.waitUntil.getTime());
 });
 
+test('대기 시간이 만료된 항목의 대기 유형을 변경하면 새 알림을 예약하고 기존 알림은 유지한다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: {
+      userId: testUser.id,
+      productName: '만료된 상품',
+      categoryCode: 'FASHION',
+      status: 'WAITING',
+      waitType: 'ONE_HOUR',
+      waitUntil: new Date(Date.now() - 60_000),
+    },
+  });
+  const oldNotification = await prisma.notification.create({
+    data: {
+      userId: testUser.id,
+      wishlistItemId: item.id,
+      notificationType: 'TEMPTATION',
+      title: '이전 알림',
+      body: '이전 알림 내용',
+      notifyAt: item.waitUntil,
+      isRead: true,
+      readAt: new Date(),
+    },
+  });
+
+  const response = await request(app)
+    .patch(`/api/v1/wishlist-items/${item.id}`)
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({ productName: '변경된 상품', waitType: '1D' });
+
+  assert.equal(response.status, 200);
+  const updated = await prisma.wishlistItem.findUnique({ where: { id: item.id } });
+  const notifications = await prisma.notification.findMany({
+    where: { wishlistItemId: item.id },
+    orderBy: { id: 'asc' },
+  });
+  assert.equal(updated.waitType, 'ONE_DAY');
+  assert.ok(updated.waitUntil.getTime() > Date.now());
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[0].id, oldNotification.id);
+  assert.equal(notifications[0].notifyAt.getTime(), oldNotification.notifyAt.getTime());
+  assert.equal(notifications[0].body, oldNotification.body);
+  assert.equal(notifications[0].isRead, true);
+  assert.equal(notifications[1].notifyAt.getTime(), updated.waitUntil.getTime());
+  assert.equal(notifications[1].isRead, false);
+  assert.equal(
+    notifications[1].body,
+    "'변경된 상품' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?",
+  );
+});
+
+test('만료된 항목의 이름만 수정할 때는 지난 알림을 수정하거나 새로 예약하지 않는다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: {
+      userId: testUser.id,
+      productName: '이전 상품',
+      categoryCode: 'FASHION',
+      waitType: 'ONE_HOUR',
+      waitUntil: new Date(Date.now() - 60_000),
+    },
+  });
+  const notification = await prisma.notification.create({
+    data: {
+      userId: testUser.id,
+      wishlistItemId: item.id,
+      notificationType: 'TEMPTATION',
+      title: '이전 알림',
+      body: '기존 내용',
+      notifyAt: item.waitUntil,
+    },
+  });
+  const response = await request(app)
+    .patch(`/api/v1/wishlist-items/${item.id}`)
+    .set('Authorization', `Bearer ${accessToken}`)
+    .send({ productName: '새 상품', waitType: '1H' });
+  assert.equal(response.status, 200);
+  const notifications = await prisma.notification.findMany({ where: { wishlistItemId: item.id } });
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].id, notification.id);
+  assert.equal(notifications[0].body, notification.body);
+});
+
 for (const includeWaitType of [false, true]) {
   test(`상품명만 변경하면 대기 시간은 유지하고 예약 알림 문구를 갱신한다 (대기 유형 포함: ${includeWaitType})`, async () => {
     const item = await prisma.wishlistItem.create({

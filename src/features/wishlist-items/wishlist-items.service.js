@@ -197,7 +197,7 @@ export const updateWishlistItem = async (userId, validatedParams, updateData) =>
     ) {
       const productName = dataToUpdate.productName ?? current.productName;
 
-      await tx.notification.updateMany({
+      const updatedNotifications = await tx.notification.updateMany({
         where: {
           wishlistItemId: existing.id,
           notificationType: 'TEMPTATION',
@@ -208,6 +208,16 @@ export const updateWishlistItem = async (userId, validatedParams, updateData) =>
           body: `'${productName}' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?`,
         },
       });
+      if (newWaitUntil && current.status === 'WAITING' && updatedNotifications.count === 0) {
+        await createNotificationInTx(tx, {
+          userId,
+          wishlistItemId: existing.id,
+          notificationType: 'TEMPTATION',
+          title: '결단의 시간이 왔어요!',
+          body: `'${productName}' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?`,
+          notifyAt: newWaitUntil,
+        });
+      }
     }
     return updated;
   });
