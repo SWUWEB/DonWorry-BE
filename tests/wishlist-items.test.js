@@ -273,3 +273,86 @@ test('PATCH 위시리스트 - 대기 시간 설정을 변경하면 종료 시각
   assert.ok(updated.waitUntil.getTime() <= after + 24 * 60 * 60 * 1000 + 1000);
   assert.equal(updatedNotification.notifyAt.getTime(), updated.waitUntil.getTime());
 });
+
+for (const includeWaitType of [false, true]) {
+  test(`상품명만 변경하면 대기 시간은 유지하고 예약 알림 문구를 갱신한다 (대기 유형 포함: ${includeWaitType})`, async () => {
+    const item = await prisma.wishlistItem.create({
+      data: {
+        userId: testUser.id,
+        productName: '이전 상품',
+        categoryCode: 'FASHION',
+        waitType: 'THREE_DAYS',
+        waitUntil: new Date(Date.now() + 2 * 86400000),
+      },
+    });
+    const notification = await prisma.notification.create({
+      data: {
+        userId: testUser.id,
+        wishlistItemId: item.id,
+        notificationType: 'TEMPTATION',
+        title: '결단의 시간이 왔어요!',
+        body: "'이전 상품' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?",
+        notifyAt: item.waitUntil,
+      },
+    });
+    const response = await request(app)
+      .patch(`/api/v1/wishlist-items/${item.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ productName: '새 상품', ...(includeWaitType ? { waitType: '3D' } : {}) });
+    assert.equal(response.status, 200);
+    const updated = await prisma.wishlistItem.findUnique({ where: { id: item.id } });
+    const updatedNotification = await prisma.notification.findUnique({
+      where: { id: notification.id },
+    });
+    assert.equal(updated.waitUntil.getTime(), item.waitUntil.getTime());
+    assert.equal(updatedNotification.notifyAt.getTime(), notification.notifyAt.getTime());
+    assert.equal(
+      updatedNotification.body,
+      "'새 상품' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?",
+    );
+  });
+}
+
+test('동시 대기 유형 변경 시 유형과 종료·알림 시각이 일치한다', async () => {
+  const item = await prisma.wishlistItem.create({
+    data: {
+      userId: testUser.id,
+      productName: '동시 수정 상품',
+      categoryCode: 'FASHION',
+      waitType: 'THREE_DAYS',
+      waitUntil: new Date(Date.now() + 2 * 86400000),
+    },
+  });
+  const notification = await prisma.notification.create({
+    data: {
+      userId: testUser.id,
+      wishlistItemId: item.id,
+      notificationType: 'TEMPTATION',
+      title: '알림',
+      body: '기존 알림',
+      notifyAt: item.waitUntil,
+    },
+  });
+  const before = Date.now();
+  const patchItem = (waitType) =>
+    request(app)
+      .patch(`/api/v1/wishlist-items/${item.id}`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ waitType });
+  const responses = await Promise.all([patchItem('1D'), patchItem('3D')]);
+  const after = Date.now();
+  assert.ok(responses.every((response) => response.status === 200));
+  const updated = await prisma.wishlistItem.findUnique({ where: { id: item.id } });
+  const updatedNotification = await prisma.notification.findUnique({
+    where: { id: notification.id },
+  });
+  if (updated.waitType === 'ONE_DAY') {
+    assert.ok(updated.waitUntil.getTime() >= before + 86400000 - 1000);
+    assert.ok(updated.waitUntil.getTime() <= after + 86400000 + 1000);
+  } else {
+    assert.equal(updated.waitType, 'THREE_DAYS');
+    assert.ok(updated.waitUntil.getTime() >= before + 3 * 86400000 - 1000);
+    assert.ok(updated.waitUntil.getTime() <= after + 3 * 86400000 + 1000);
+  }
+  assert.equal(updatedNotification.notifyAt.getTime(), updated.waitUntil.getTime());
+});
