@@ -164,38 +164,60 @@ export const updateWishlistItem = async (userId, validatedParams, updateData) =>
     dataToUpdate.productImageUrl = updateData.productImageUrl;
   if (updateData?.reason !== undefined) dataToUpdate.reason = updateData.reason;
 
-  let newWaitUntil = null;
-  if (updateData?.waitType) {
-    newWaitUntil = calculateWaitUntil(updateData.waitType);
-    dataToUpdate.waitUntil = newWaitUntil;
-    dataToUpdate.waitType = WAIT_TYPE_MAP[updateData.waitType];
-  }
-
-  if (Object.keys(dataToUpdate).length === 0) {
+  if (Object.keys(dataToUpdate).length === 0 && !updateData?.waitType) {
     throw new HttpError(400, '수정할 값이 없습니다.', {
       errorCode: ERROR_CODES.WISH4001,
     });
   }
 
   return await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM wishlist_items WHERE id = ${existing.id} FOR UPDATE`;
+    const current = await tx.wishlistItem.findUnique({ where: { id: existing.id } });
+    if (!current) {
+      throw new HttpError(404, '해당 위시리스트 항목을 찾을 수 없습니다.', {
+        errorCode: ERROR_CODES.WISH4041,
+      });
+    }
+
+    let newWaitUntil = null;
+    if (updateData?.waitType) {
+      dataToUpdate.waitType = WAIT_TYPE_MAP[updateData.waitType];
+      if (dataToUpdate.waitType !== current.waitType) {
+        newWaitUntil = calculateWaitUntil(updateData.waitType);
+        dataToUpdate.waitUntil = newWaitUntil;
+      }
+    }
     const updated = await tx.wishlistItem.update({
       where: { id: existing.id },
       data: dataToUpdate,
     });
-    if (newWaitUntil) {
-      const productName = dataToUpdate.productName ?? existing.productName;
+    if (
+      newWaitUntil ||
+      (dataToUpdate.productName !== undefined && dataToUpdate.productName !== current.productName)
+    ) {
+      const productName = dataToUpdate.productName ?? current.productName;
 
-      await tx.notification.updateMany({
+      const updatedNotifications = await tx.notification.updateMany({
         where: {
           wishlistItemId: existing.id,
           notificationType: 'TEMPTATION',
           notifyAt: { gt: new Date() },
         },
         data: {
-          notifyAt: newWaitUntil,
+          ...(newWaitUntil ? { notifyAt: newWaitUntil } : {}),
           body: `'${productName}' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?`,
         },
       });
+      if (newWaitUntil && current.status === 'WAITING' && updatedNotifications.count === 0) {
+        await createNotificationInTx(tx, {
+          userId,
+          wishlistItemId: existing.id,
+          notificationType: 'TEMPTATION',
+          title: '결단의 시간이 왔어요!',
+          body: `'${productName}' 대기 시간이 끝났어요. 아직도 사고 싶으신가요?`,
+          notifyAt: newWaitUntil,
+        });
+      }
     }
     return updated;
   });

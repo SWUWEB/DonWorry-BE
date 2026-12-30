@@ -2,6 +2,12 @@ import { prisma } from '../../prisma/client.js';
 import { ERROR_CODES } from '../../config/error-codes.js';
 import { HttpError } from '../../utils/http-error.js';
 import { createNotificationInTx } from '../notifications/notifications.service.js';
+import { calculateWorkHoursNeeded } from '../../utils/work-hours.js';
+import { CATEGORY_MAP } from '../../config/categories.js';
+import {
+  assertActiveQuestionsExist,
+  normalizeInterventionAnswers,
+} from '../consumption-records/consumption-records.service.js';
 
 const WAIT_TYPE_MAP = {
   '1H': 'ONE_HOUR',
@@ -38,7 +44,14 @@ const STATUS_MAP = {
 };
 
 export const createWishlistDecision = async (userId, temptationIdParam, bodyData) => {
-  const { decisionType, selectedWaitType } = bodyData;
+  const { decisionType, selectedWaitType, riskScore, interventionAnswers } = bodyData;
+  const answers = normalizeInterventionAnswers(interventionAnswers);
+
+  if (decisionType === 'DELAY' && (riskScore !== undefined || interventionAnswers !== undefined)) {
+    throw new HttpError(400, '대기 시간 연장에는 개입 결과를 포함할 수 없습니다.', {
+      errorCode: ERROR_CODES.COMMON4001,
+    });
+  }
 
   let temptationId;
   try {
@@ -154,34 +167,33 @@ export const createWishlistDecision = async (userId, temptationIdParam, bodyData
       },
     });
 
-    if (decisionType === 'SKIP') {
-      await tx.consumptionRecord.create({
+    if (decisionType === 'BUY' || decisionType === 'SKIP') {
+      await assertActiveQuestionsExist(tx, answers);
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { hourlyWage: true },
+      });
+      const record = await tx.consumptionRecord.create({
         data: {
           userId,
           productName: temptation.productName,
           price: temptation.price.toString(),
           categoryCode: temptation.categoryCode ?? null,
+          categoryLabel: CATEGORY_MAP[temptation.categoryCode] ?? null,
           productUrl: temptation.productUrl ?? null,
           reason: temptation.reason ?? null,
-          type: 'SKIPPED',
+          type: decisionType === 'BUY' ? 'CONSUMED' : 'SKIPPED',
           occurredAt: now,
+          riskScore: riskScore ?? null,
+          urlParseSuccess: false,
+          workHoursNeeded: calculateWorkHoursNeeded(temptation.price, user.hourlyWage),
         },
       });
-    }
-
-    if (decisionType === 'BUY') {
-      await tx.consumptionRecord.create({
-        data: {
-          userId,
-          productName: temptation.productName,
-          price: temptation.price.toString(),
-          categoryCode: temptation.categoryCode ?? null,
-          productUrl: temptation.productUrl ?? null,
-          reason: temptation.reason ?? null,
-          type: 'CONSUMED',
-          occurredAt: now,
-        },
-      });
+      if (answers?.length) {
+        await tx.interventionAnswer.createMany({
+          data: answers.map((answer) => ({ ...answer, recordId: record.id })),
+        });
+      }
     }
 
     if (decisionType === 'DELAY') {
