@@ -47,8 +47,8 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const MAX_ADDRESS_ATTEMPTS = 3;
 const REQUEST_TIMEOUT_MS = 10_000;
-const SCRAPINGBEE_ENDPOINT = 'https://app.scrapingbee.com/api/v1/';
-const SCRAPINGBEE_TIMEOUT_MS = 30_000;
+const ZENROWS_ENDPOINT = 'https://api.zenrows.com/v1/';
+const ZENROWS_TIMEOUT_MS = 30_000;
 
 const createBadRequest = (message) =>
   new HttpError(400, message, {
@@ -697,22 +697,22 @@ const fetchProductPage = async (productUrl, dependencies) => {
   throw createBadRequest('상품 정보를 불러오지 못했습니다.');
 };
 
-const fetchProductPageWithScrapingBee = async (
+const fetchProductPageWithZenRows = async (
   productUrl,
-  { scrapingBeeApiKey, scrapingBeeFetchImpl, logger },
+  { zenRowsApiKey, zenRowsFetchImpl, logger },
 ) => {
-  const endpoint = new URL(SCRAPINGBEE_ENDPOINT);
+  const endpoint = new URL(ZENROWS_ENDPOINT);
+  endpoint.searchParams.set('apikey', zenRowsApiKey);
   endpoint.searchParams.set('url', productUrl);
-  endpoint.searchParams.set('render_js', 'true');
+  endpoint.searchParams.set('js_render', 'true');
   endpoint.searchParams.set('premium_proxy', 'true');
-  endpoint.searchParams.set('country_code', 'kr');
+  endpoint.searchParams.set('proxy_country', 'kr');
 
   let response;
   try {
-    response = await scrapingBeeFetchImpl(endpoint, {
+    response = await zenRowsFetchImpl(endpoint, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${scrapingBeeApiKey}` },
-      signal: AbortSignal.timeout(SCRAPINGBEE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(ZENROWS_TIMEOUT_MS),
     });
   } catch (error) {
     logger.error('[product-url] scraping fallback failed', {
@@ -748,7 +748,7 @@ const fetchProductPageWithScrapingBee = async (
   const html = await readLimitedResponseBody(response);
   return {
     html,
-    finalUrl: response.headers?.get?.('spb-resolved-url') || productUrl,
+    finalUrl: response.headers?.get?.('zr-final-url') || productUrl,
   };
 };
 
@@ -758,14 +758,14 @@ const parseProductHtml = (html, baseUrl) => {
   const domProduct = extractDomProduct($);
 
   const productName =
-    structuredData.productName ||
     extractMetaContent($, PRODUCT_NAME_META_KEYS) ||
+    structuredData.productName ||
     domProduct.productName ||
     normalizeText($('h1').first().text()) ||
     normalizeText($('title').first().text());
   const price =
-    structuredData.price ??
     normalizePrice(extractMetaContent($, PRODUCT_PRICE_META_KEYS)) ??
+    structuredData.price ??
     domProduct.price;
 
   if (!productName || price === null) {
@@ -785,8 +785,8 @@ export const parseProductUrl = async (
     fetchImpl = undiciFetch,
     lookup = dnsLookup,
     logger = console,
-    scrapingBeeApiKey = process.env.SCRAPINGBEE_API_KEY,
-    scrapingBeeFetchImpl = undiciFetch,
+    zenRowsApiKey = process.env.ZENROWS_API_KEY,
+    zenRowsFetchImpl = undiciFetch,
     dispatcherFactory = createPinnedDispatcher,
   } = {},
 ) => {
@@ -803,7 +803,7 @@ export const parseProductUrl = async (
     product = parseProductHtml(html, finalUrl);
   } catch (error) {
     const fallbackEligible =
-      scrapingBeeApiKey &&
+      zenRowsApiKey &&
       error instanceof HttpError &&
       [
         ERROR_CODES.PRODUCT_URL4221,
@@ -816,9 +816,9 @@ export const parseProductUrl = async (
       hostname: new URL(productUrl).hostname,
       directErrorCode: error.errorCode,
     });
-    const { html, finalUrl } = await fetchProductPageWithScrapingBee(productUrl, {
-      scrapingBeeApiKey,
-      scrapingBeeFetchImpl,
+    const { html, finalUrl } = await fetchProductPageWithZenRows(productUrl, {
+      zenRowsApiKey,
+      zenRowsFetchImpl,
       logger,
     });
     product = parseProductHtml(html, finalUrl);
