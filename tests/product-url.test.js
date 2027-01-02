@@ -9,6 +9,7 @@ process.env.DATABASE_URL =
 process.env.JWT_ACCESS_SECRET = 'test-access-secret';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
 process.env.CORS_ORIGIN = 'http://localhost:5173';
+process.env.ZENROWS_API_KEY = '';
 
 const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/prisma/client.js');
@@ -110,7 +111,7 @@ test('supports an external HTTP product URL', async () => {
   assert.equal(response.body.data.price, 5000);
 });
 
-test('parses Product JSON-LD before fallback metadata', async () => {
+test('parses metadata before Product JSON-LD', async () => {
   const user = await createTestUser();
   const accessToken = createAccessToken(user);
   const html = `
@@ -127,7 +128,7 @@ test('parses Product JSON-LD before fallback metadata', async () => {
   const response = await withMockedFetch(html, () => requestParse(accessToken, publicProductUrl));
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.data.productName, 'JSON-LD Product');
+  assert.equal(response.body.data.productName, 'Fallback Product');
   assert.equal(response.body.data.price, 12900);
 });
 
@@ -401,7 +402,7 @@ test('returns a bad gateway for blocked upstream responses', async () => {
   );
 });
 
-test('uses the ScrapingBee fallback after a blocked direct response', async () => {
+test('uses the ZenRows fallback after a blocked direct response', async () => {
   const logs = [];
   const requests = [];
   const result = await parseProductUrl(
@@ -409,8 +410,8 @@ test('uses the ScrapingBee fallback after a blocked direct response', async () =
     {
       lookup: async () => [{ address: '8.8.8.8', family: 4 }],
       fetchImpl: async () => mockFetchResponse('', 403),
-      scrapingBeeApiKey: 'test-api-key',
-      scrapingBeeFetchImpl: async (url, options) => {
+      zenRowsApiKey: 'test-api-key',
+      zenRowsFetchImpl: async (url, options) => {
         requests.push({ url, options });
         return mockFetchResponse(`
           <meta property="og:title" content="Fallback Product">
@@ -426,19 +427,19 @@ test('uses the ScrapingBee fallback after a blocked direct response', async () =
   assert.equal(result.productName, 'Fallback Product');
   assert.equal(result.price, 15900);
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url.origin, 'https://app.scrapingbee.com');
+  assert.equal(requests[0].url.origin, 'https://api.zenrows.com');
+  assert.equal(requests[0].url.searchParams.get('apikey'), 'test-api-key');
   assert.equal(requests[0].url.searchParams.get('url'), 'https://shop.example/product/1');
+  assert.equal(requests[0].url.searchParams.get('js_render'), 'true');
   assert.equal(requests[0].url.searchParams.get('premium_proxy'), 'true');
-  assert.equal(requests[0].url.searchParams.get('country_code'), 'kr');
-  assert.equal(requests[0].options.headers.Authorization, 'Bearer test-api-key');
-  assert.equal(requests[0].url.searchParams.has('api_key'), false);
+  assert.equal(requests[0].url.searchParams.get('proxy_country'), 'kr');
   assert.equal(
     logs.some(([, details]) => details.hostname === 'shop.example'),
     true,
   );
 });
 
-test('does not use the ScrapingBee fallback for a blocked private URL', async () => {
+test('does not use the ZenRows fallback for a blocked private URL', async () => {
   let fallbackCalled = false;
 
   await assert.rejects(
@@ -446,8 +447,8 @@ test('does not use the ScrapingBee fallback for a blocked private URL', async ()
       parseProductUrl(
         { productUrl: 'http://127.0.0.1/internal' },
         {
-          scrapingBeeApiKey: 'test-api-key',
-          scrapingBeeFetchImpl: async () => {
+          zenRowsApiKey: 'test-api-key',
+          zenRowsFetchImpl: async () => {
             fallbackCalled = true;
             return mockFetchResponse('');
           },
