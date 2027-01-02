@@ -13,13 +13,13 @@ const PRODUCT_NAME_META_KEYS = new Set([
   'product:name',
   'parsely-title',
 ]);
-const PRODUCT_PRICE_META_KEYS = new Set([
+const PRODUCT_PRICE_META_KEYS = [
+  'product:sale_price:amount',
   'product:price:amount',
   'og:price:amount',
-  'og:price:standard_amount',
-  'product:sale_price:amount',
   'price',
-]);
+  'og:price:standard_amount',
+];
 const MAX_IMAGE_URL_LENGTH = 500;
 const PRODUCT_NAME_KEYS = ['productName', 'goodsName', 'itemName', 'displayName', 'name', 'title'];
 const PRODUCT_PRICE_KEYS = [
@@ -372,6 +372,26 @@ const extractMetaContent = ($, keys) => {
   });
 
   return result;
+};
+
+const extractMetaPrice = ($, keys) => {
+  const candidates = new Map();
+
+  $('meta').each((_, element) => {
+    const key = ($(element).attr('property') || $(element).attr('name'))?.trim().toLowerCase();
+    if (!key || !keys.includes(key) || candidates.has(key)) return;
+
+    const price = normalizePrice($(element).attr('content'));
+    if (price !== null) {
+      candidates.set(key, price);
+    }
+  });
+
+  for (const key of keys) {
+    if (candidates.has(key)) return candidates.get(key);
+  }
+
+  return null;
 };
 
 const extractAttributeOrText = ($, selector, attributes, normalizer) => {
@@ -764,9 +784,7 @@ const parseProductHtml = (html, baseUrl) => {
     normalizeText($('h1').first().text()) ||
     normalizeText($('title').first().text());
   const price =
-    normalizePrice(extractMetaContent($, PRODUCT_PRICE_META_KEYS)) ??
-    structuredData.price ??
-    domProduct.price;
+    extractMetaPrice($, PRODUCT_PRICE_META_KEYS) ?? structuredData.price ?? domProduct.price;
 
   if (!productName || price === null) {
     throw createProductUrlError(
